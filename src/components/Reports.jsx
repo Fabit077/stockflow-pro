@@ -4,22 +4,22 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Cell, PieChart, Pie, Legend
 } from 'recharts';
-import { FileSpreadsheet, Download } from 'lucide-react';
+import { FileSpreadsheet, Download, Wallet, Banknote, ArrowRightLeft, CreditCard, Coins } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { translations, translateCategory, CATEGORY_TRANSLATIONS } from '../data/translations';
-import { calcMargin } from '../utils/storage';
+import { calcMargin, formatMoney, formatSecondaryMoney } from '../utils/storage';
 import { exportInventoryExcel, exportSalesExcel } from '../utils/excelExport';
 
 const COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#f43f5e', '#84cc16'];
 
-const CustomBarTooltip = ({ active, payload, label }) => {
+const CustomBarTooltip = ({ active, payload, label, settings }) => {
   if (active && payload && payload.length) {
     return (
       <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-lg p-3 text-sm">
         <p className="font-semibold text-slate-800 dark:text-slate-100 mb-1">{label}</p>
         {payload.map((entry, i) => (
           <p key={i} style={{ color: entry.color }} className="font-medium">
-            {entry.name}: <span className="font-semibold">${Number(entry.value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+            {entry.name}: <span className="font-semibold">{formatMoney(entry.value, settings)}</span>
           </p>
         ))}
       </div>
@@ -28,14 +28,14 @@ const CustomBarTooltip = ({ active, payload, label }) => {
   return null;
 };
 
-const CustomPieTooltip = ({ active, payload, profitLabel }) => {
+const CustomPieTooltip = ({ active, payload, profitLabel, settings }) => {
   if (active && payload && payload.length) {
     const item = payload[0];
     return (
       <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-lg p-3 text-sm">
         <p className="font-semibold text-slate-800 dark:text-slate-100 mb-0.5">{item.name}</p>
         <p className="text-emerald-600 dark:text-emerald-400 font-semibold">
-          {profitLabel}: ${Number(item.value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          {profitLabel}: {formatMoney(item.value, settings)}
         </p>
       </div>
     );
@@ -44,13 +44,16 @@ const CustomPieTooltip = ({ active, payload, profitLabel }) => {
 };
 
 export default function Reports() {
-  const { products, movements, lang, darkMode } = useApp();
+  const { products, movements, settings, lang, darkMode } = useApp();
   const t = translations[lang];
+  const sym = settings?.primaryCurrency?.symbol || '$';
 
   const categoryData = useMemo(() => {
     const cats = {};
+    const getCanonical = (cat) => CATEGORY_TRANSLATIONS[cat]?.es || cat || 'Otros';
+
     products.forEach(p => {
-      const canonicalCat = CATEGORY_TRANSLATIONS[p.category]?.es || p.category;
+      const canonicalCat = getCanonical(p.category);
       if (!cats[canonicalCat]) {
         cats[canonicalCat] = {
           rawName: canonicalCat,
@@ -64,25 +67,86 @@ export default function Reports() {
       cats[canonicalCat].items += p.stock;
       cats[canonicalCat].margins.push(calcMargin(p.cost, p.price));
     });
+
     movements.filter(m => m.type === 'sale').forEach(m => {
-      const product = products.find(pr => pr.id === m.productId);
-      if (product) {
-        const canonicalCat = CATEGORY_TRANSLATIONS[product.category]?.es || product.category;
-        if (cats[canonicalCat]) {
-          cats[canonicalCat].revenue += m.total;
-          cats[canonicalCat].profit += m.profit;
+      if (m.items && m.items.length > 0) {
+        const discountRatio = m.subtotal > 0 ? Math.max(0, (m.subtotal - (m.discount || 0)) / m.subtotal) : 1;
+        m.items.forEach(it => {
+          const prod = products.find(pr => pr.id === it.productId);
+          if (prod) {
+            const canonicalCat = getCanonical(prod.category);
+            if (cats[canonicalCat]) {
+              const lineRev = (it.unitPrice || 0) * (it.quantity || 1) * discountRatio;
+              const lineCost = (it.unitCost || 0) * (it.quantity || 1);
+              cats[canonicalCat].revenue += lineRev;
+              cats[canonicalCat].profit += (lineRev - lineCost);
+            }
+          }
+        });
+      } else {
+        const product = products.find(pr => pr.id === m.productId);
+        if (product) {
+          const canonicalCat = getCanonical(product.category);
+          if (cats[canonicalCat]) {
+            cats[canonicalCat].revenue += m.total;
+            cats[canonicalCat].profit += m.profit;
+          }
         }
       }
     });
+
     return Object.values(cats).map(c => ({
       ...c,
       avgMargin: c.margins.length > 0 ? Math.round(c.margins.reduce((a, b) => a + b, 0) / c.margins.length) : 0,
     }));
   }, [products, movements, lang]);
 
-  const totalRevenue = movements.filter(m => m.type === 'sale').reduce((s, m) => s + m.total, 0);
-  const totalProfit = movements.filter(m => m.type === 'sale').reduce((s, m) => s + m.profit, 0);
-  const profitMargin = totalRevenue > 0 ? Math.round((totalProfit / totalRevenue) * 100) : 0;
+  const totalRevenue = movements.filter(m => m.type === 'sale').reduce((s, m) => s + (m.total || 0), 0);
+  const grossProfit = movements.filter(m => m.type === 'sale').reduce((s, m) => s + (m.profit || 0), 0);
+  const totalExpenses = movements.filter(m => m.type === 'expense').reduce((s, m) => s + (m.total || 0), 0);
+  const netProfit = grossProfit - totalExpenses;
+  const profitMargin = totalRevenue > 0 ? Math.round((netProfit / totalRevenue) * 100) : 0;
+
+  const todayClosing = useMemo(() => {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+
+    const todaySalesList = movements.filter(m => {
+      if (m.type !== 'sale') return false;
+      const d = new Date(m.date);
+      return d >= start && d < end;
+    });
+    const todayExpensesList = movements.filter(m => {
+      if (m.type !== 'expense') return false;
+      const d = new Date(m.date);
+      return d >= start && d < end;
+    });
+
+    const salesTotal = todaySalesList.reduce((s, m) => s + (m.total || 0), 0);
+    const expensesTotal = todayExpensesList.reduce((s, m) => s + (m.total || 0), 0);
+    const netBalance = salesTotal - expensesTotal;
+
+    const byPayment = { cash: 0, transfer: 0, card: 0, crypto: 0 };
+    todaySalesList.forEach(m => {
+      const method = m.paymentMethod || 'cash';
+      if (byPayment[method] !== undefined) {
+        byPayment[method] += m.total || 0;
+      } else {
+        byPayment.cash += m.total || 0;
+      }
+    });
+
+    return {
+      salesTotal,
+      salesCount: todaySalesList.length,
+      expensesTotal,
+      expensesCount: todayExpensesList.length,
+      netBalance,
+      byPayment,
+    };
+  }, [movements]);
 
   const pieData = categoryData.map((c, i) => ({
     name: c.name,
@@ -103,8 +167,8 @@ export default function Reports() {
       {/* Summary KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[
-          { label: t.totalRevenue, value: `$${totalRevenue.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, color: 'text-indigo-600 dark:text-indigo-400' },
-          { label: t.totalProfit, value: `$${totalProfit.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, color: 'text-emerald-600 dark:text-emerald-400' },
+          { label: t.totalRevenue, value: formatMoney(totalRevenue, settings), color: 'text-indigo-600 dark:text-indigo-400' },
+          { label: t.netProfit, value: formatMoney(netProfit, settings), color: netProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500 dark:text-red-400' },
           { label: t.avgMargin, value: `${profitMargin}%`, color: profitMargin >= 30 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400' },
           { label: t.totalProductsLabel, value: products.length, color: 'text-slate-800 dark:text-slate-200' },
         ].map((item, i) => (
@@ -113,6 +177,65 @@ export default function Reports() {
             <p className={`text-xl font-bold ${item.color}`}>{item.value}</p>
           </div>
         ))}
+      </div>
+
+      {/* Today's Cash Closing Card */}
+      <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+              <Wallet className="w-4 h-4" />
+            </div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{t.todayClosingTitle}</h3>
+          </div>
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {new Date().toLocaleDateString(lang === 'es' ? 'es-ES' : 'en-US', { weekday: 'long', day: 'numeric', month: 'short' })}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-700/40 border border-slate-200/70 dark:border-slate-700">
+            <p className="text-xs text-slate-500 dark:text-slate-400">{t.todaySalesLabel} ({todayClosing.salesCount} {t.transactionsLabel})</p>
+            <p className="text-lg font-bold text-indigo-600 dark:text-indigo-400 mt-0.5">{formatMoney(todayClosing.salesTotal, settings)}</p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-700/40 border border-slate-200/70 dark:border-slate-700">
+            <p className="text-xs text-slate-500 dark:text-slate-400">{t.todayExpensesLabel} ({todayClosing.expensesCount} {t.transactionsLabel})</p>
+            <p className="text-lg font-bold text-rose-600 dark:text-rose-400 mt-0.5">-{formatMoney(todayClosing.expensesTotal, settings)}</p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-900/20 border border-emerald-200/80 dark:border-emerald-800">
+            <p className="text-xs text-emerald-700 dark:text-emerald-300 font-medium">{t.todayNetBalanceLabel}</p>
+            <p className={`text-lg font-bold mt-0.5 ${todayClosing.netBalance >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+              {formatMoney(todayClosing.netBalance, settings)}
+            </p>
+            {formatSecondaryMoney(todayClosing.netBalance, settings) && (
+              <p className="text-[11px] text-emerald-600/80 dark:text-emerald-400/80">
+                ≈ {formatSecondaryMoney(todayClosing.netBalance, settings)}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div>
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">{t.paymentBreakdownLabel}</p>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {[
+              { key: 'cash', label: t.cash, icon: Banknote, value: todayClosing.byPayment.cash },
+              { key: 'transfer', label: t.transfer, icon: ArrowRightLeft, value: todayClosing.byPayment.transfer },
+              { key: 'card', label: t.card, icon: CreditCard, value: todayClosing.byPayment.card },
+              { key: 'crypto', label: t.crypto, icon: Coins, value: todayClosing.byPayment.crypto },
+            ].map(({ key, label, icon: Icon, value }) => (
+              <div key={key} className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/70">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Icon className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                  <span className="text-xs text-slate-600 dark:text-slate-300 truncate">{label}</span>
+                </div>
+                <span className="text-xs font-bold text-slate-900 dark:text-white flex-shrink-0">
+                  {formatMoney(value, settings)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Charts */}
@@ -125,8 +248,8 @@ export default function Reports() {
               <BarChart data={categoryData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridColor} strokeOpacity={0.7} />
                 <XAxis dataKey="name" tick={{ fontSize: 11, fill: axisColor }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: axisColor }} axisLine={false} tickLine={false} tickFormatter={v => `$${v >= 1000 ? (v/1000).toFixed(1)+'k' : v}`} />
-                <Tooltip content={<CustomBarTooltip />} />
+                <YAxis tick={{ fontSize: 11, fill: axisColor }} axisLine={false} tickLine={false} tickFormatter={v => `${sym}${v >= 1000 ? (v/1000).toFixed(1)+'k' : v}`} />
+                <Tooltip content={<CustomBarTooltip settings={settings} />} />
                 <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: '12px', color: axisColor }} />
                 <Bar dataKey="revenue" name={t.totalRevenue} fill="#6366f1" radius={[4, 4, 0, 0]} />
                 <Bar dataKey="profit" name={t.totalProfit} fill="#10b981" radius={[4, 4, 0, 0]} />
@@ -157,7 +280,7 @@ export default function Reports() {
                       <Cell key={`cell-${index}`} fill={entry.color} />
                     ))}
                   </Pie>
-                  <Tooltip content={<CustomPieTooltip profitLabel={t.totalProfit} />} />
+                  <Tooltip content={<CustomPieTooltip profitLabel={t.totalProfit} settings={settings} />} />
                   <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: '11px', color: axisColor }} />
                 </PieChart>
               </ResponsiveContainer>
@@ -196,8 +319,8 @@ export default function Reports() {
                     </div>
                   </td>
                   <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{c.items} {c.items === 1 ? t.unit : t.units}</td>
-                  <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-200">${c.revenue.toFixed(2)}</td>
-                  <td className="px-4 py-3 font-semibold text-emerald-600 dark:text-emerald-400">${c.profit.toFixed(2)}</td>
+                  <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-200">{formatMoney(c.revenue, settings)}</td>
+                  <td className="px-4 py-3 font-semibold text-emerald-600 dark:text-emerald-400">{formatMoney(c.profit, settings)}</td>
                   <td className="px-4 py-3">
                     <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
                       c.avgMargin >= 30 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400' :
@@ -223,14 +346,14 @@ export default function Reports() {
           </div>
           <div className="flex flex-col sm:flex-row gap-3">
             <button
-              onClick={() => exportInventoryExcel(products, lang)}
+              onClick={() => exportInventoryExcel(products, lang, sym)}
               className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition-colors shadow-sm shadow-indigo-500/20"
             >
               <Download className="w-4 h-4" />
               {t.exportInventoryExcel}
             </button>
             <button
-              onClick={() => exportSalesExcel(movements, lang)}
+              onClick={() => exportSalesExcel(movements, lang, sym)}
               className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-lg transition-colors shadow-sm shadow-emerald-500/20"
             >
               <FileSpreadsheet className="w-4 h-4" />

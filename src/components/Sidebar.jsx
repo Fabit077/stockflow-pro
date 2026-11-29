@@ -1,21 +1,23 @@
 // src/components/Sidebar.jsx
-import { LayoutDashboard, Package, ShoppingCart, BarChart3, X, TrendingUp } from 'lucide-react';
+import { LayoutDashboard, Package, ShoppingCart, BarChart3, Settings, X, TrendingUp } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { translations } from '../data/translations';
+import { translations, translateBusinessSubtitle } from '../data/translations';
 
 const navItems = [
   { key: 'dashboard', icon: LayoutDashboard },
   { key: 'inventory', icon: Package },
   { key: 'sales', icon: ShoppingCart },
   { key: 'reports', icon: BarChart3 },
+  { key: 'settings', icon: Settings },
 ];
 
 export default function Sidebar() {
-  const { activeTab, setActiveTab, lang, sidebarOpen, setSidebarOpen } = useApp();
+  const { activeTab, setActiveTab, setSalesSubTab, lang, sidebarOpen, setSidebarOpen, settings } = useApp();
   const t = translations[lang];
 
   const handleNav = (key) => {
     setActiveTab(key);
+    if (key === 'sales') setSalesSubTab('pos');
     setSidebarOpen(false);
   };
 
@@ -39,19 +41,23 @@ export default function Sidebar() {
       `}>
         {/* Logo */}
         <div className="flex items-center justify-between px-6 py-5 border-b border-slate-200 dark:border-slate-800">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center shadow-sm shadow-indigo-500/20">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center shadow-sm shadow-indigo-500/20 flex-shrink-0">
               <TrendingUp className="w-4 h-4 text-white" />
             </div>
-            <div>
-              <p className="text-sm font-bold text-slate-900 dark:text-white leading-none">{t.appName}</p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{t.appTagline}</p>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-slate-900 dark:text-white leading-tight truncate">
+                {settings?.businessName || t.appName}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                {settings?.businessSubtitle ? translateBusinessSubtitle(settings.businessSubtitle, lang) : t.appTagline}
+              </p>
             </div>
           </div>
           <button
             onClick={() => setSidebarOpen(false)}
             aria-label="Close navigation"
-            className="lg:hidden text-slate-400 hover:text-slate-600 dark:hover:text-white"
+            className="lg:hidden text-slate-400 hover:text-slate-600 dark:hover:text-white flex-shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -81,7 +87,7 @@ export default function Sidebar() {
 
         {/* Footer */}
         <div className="px-4 py-4 border-t border-slate-200 dark:border-slate-800">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 text-center">StockFlow Pro v1.0</p>
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 text-center">StockFlow Pro v2.0</p>
           <p className="text-xs text-slate-400 dark:text-slate-500 text-center mt-0.5">{t.portfolioDemo}</p>
         </div>
       </aside>

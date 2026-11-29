@@ -1,9 +1,13 @@
 // src/components/Inventory.jsx
-import { useState, useMemo } from 'react';
-import { Search, Edit2, Trash2, Plus, Minus } from 'lucide-react';
+import { useState, useMemo, useRef } from 'react';
+import {
+  Search, Edit2, Trash2, Plus, Minus, FileSpreadsheet, Upload,
+  CheckCircle2, AlertCircle
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { translations, translateCategory, translateProductName } from '../data/translations';
-import { getProductStatus, calcMargin } from '../utils/storage';
+import { getProductStatus, calcMargin, formatMoney, formatSecondaryMoney } from '../utils/storage';
+import { downloadInventoryTemplate, importProductsFromExcel } from '../utils/excelImport';
 import ProductModal from './ProductModal';
 
 function StatusBadge({ status, t }) {
@@ -33,7 +37,7 @@ function DeleteConfirm({ productName, onConfirm, onCancel, t }) {
 }
 
 export default function Inventory() {
-  const { products, deleteProduct, adjustStock, lang } = useApp();
+  const { products, settings, deleteProduct, adjustStock, bulkAddProducts, lang } = useApp();
   const t = translations[lang];
 
   const [search, setSearch] = useState('');
@@ -42,8 +46,13 @@ export default function Inventory() {
   const [modalProduct, setModalProduct] = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [toast, setToast] = useState(null);
+  const importInputRef = useRef(null);
 
-  const categories = useMemo(() => [...new Set(products.map(p => p.category))].sort(), [products]);
+  const categories = useMemo(() => {
+    const set = new Set([...(settings?.categories || []), ...products.map(p => p.category)]);
+    return [...set].sort();
+  }, [products, settings?.categories]);
 
   const filtered = useMemo(() => {
     return products.filter(p => {
@@ -60,23 +69,72 @@ export default function Inventory() {
     });
   }, [products, search, categoryFilter, statusFilter, lang]);
 
+  const showToast = (message, type = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  const handleImportExcel = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const { imported, errors } = await importProductsFromExcel(file);
+      if (imported.length > 0) {
+        bulkAddProducts(imported);
+        const skippedNote = errors > 0 ? ` (${errors} ${t.importSkipped})` : '';
+        showToast(`${imported.length} ${t.importSuccess}${skippedNote}`, 'success');
+      } else {
+        showToast(`${t.importErrorMsg}${errors > 0 ? ` (${errors} ${t.importSkipped})` : ''}`, 'error');
+      }
+    } catch (_err) {
+      showToast(t.importErrorMsg, 'error');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
   const selectClass = "text-sm border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition";
 
   return (
     <div className="p-4 md:p-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-5">
         <div>
           <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{t.inventoryTitle}</h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">{t.inventorySubtitle}</p>
         </div>
-        <button
-          onClick={() => { setModalProduct(null); setShowModal(true); }}
-          className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition-colors shadow-sm shadow-indigo-500/20"
-        >
-          <Plus className="w-4 h-4" />
-          {t.addProduct}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => downloadInventoryTemplate(lang)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs sm:text-sm font-medium transition-colors"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            {t.downloadTemplate}
+          </button>
+          <button
+            type="button"
+            onClick={() => importInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs sm:text-sm font-medium transition-colors"
+          >
+            <Upload className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            {t.importExcel}
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            onChange={handleImportExcel}
+            className="hidden"
+          />
+          <button
+            onClick={() => { setModalProduct(null); setShowModal(true); }}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-medium rounded-lg transition-colors shadow-sm shadow-indigo-500/20"
+          >
+            <Plus className="w-4 h-4" />
+            {t.addProduct}
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -127,6 +185,7 @@ export default function Inventory() {
               ) : filtered.map(p => {
                 const margin = calcMargin(p.cost, p.price);
                 const status = getProductStatus(p);
+                const secPrice = formatSecondaryMoney(p.price, settings);
                 return (
                   <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-700/20 transition-colors">
                     <td className="px-4 py-3 font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">{p.sku}</td>
@@ -138,8 +197,11 @@ export default function Inventory() {
                         {translateCategory(p.category, lang)}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">${p.cost.toFixed(2)}</td>
-                    <td className="px-4 py-3 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">${p.price.toFixed(2)}</td>
+                    <td className="px-4 py-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">{formatMoney(p.cost, settings)}</td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <p className="font-semibold text-slate-800 dark:text-slate-200">{formatMoney(p.price, settings)}</p>
+                      {secPrice && <p className="text-[11px] text-slate-400">{secPrice}</p>}
+                    </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <span className={`text-xs font-semibold ${margin >= 30 ? 'text-emerald-600 dark:text-emerald-400' : margin >= 15 ? 'text-amber-600 dark:text-amber-400' : 'text-red-500 dark:text-red-400'}`}>
                         {margin}%
@@ -202,6 +264,18 @@ export default function Inventory() {
           onCancel={() => setDeleteTarget(null)}
           onConfirm={() => { deleteProduct(deleteTarget.id); setDeleteTarget(null); }}
         />
+      )}
+
+      {/* Toast */}
+      {toast && (
+        <div className={`fixed bottom-4 right-4 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium ${
+          toast.type === 'success'
+            ? 'bg-emerald-50 dark:bg-emerald-900/60 border-emerald-200 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
+            : 'bg-red-50 dark:bg-red-900/60 border-red-200 dark:border-red-700 text-red-800 dark:text-red-200'
+        }`}>
+          {toast.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+          {toast.message}
+        </div>
       )}
     </div>
   );

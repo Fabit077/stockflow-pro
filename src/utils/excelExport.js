@@ -3,8 +3,9 @@ import * as XLSX from 'xlsx';
 import { calcMargin, getProductStatus } from './storage';
 import { translateCategory, translateNote, translateProductName } from '../data/translations';
 
-function buildSheet({ headers, rows, currencyCols = [], percentCols = [] }) {
+function buildSheet({ headers, rows, currencyCols = [], percentCols = [], currencySymbol = '$' }) {
   const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  const numFmt = `"${currencySymbol}"#,##0.00`;
 
   // Apply Excel number formatting to currency and percentage cells
   rows.forEach((row, rowIdx) => {
@@ -12,7 +13,7 @@ function buildSheet({ headers, rows, currencyCols = [], percentCols = [] }) {
     currencyCols.forEach(colIdx => {
       const ref = XLSX.utils.encode_cell({ r: excelRow, c: colIdx });
       if (ws[ref] && typeof ws[ref].v === 'number') {
-        ws[ref].z = '$#,##0.00';
+        ws[ref].z = numFmt;
       }
     });
     percentCols.forEach(colIdx => {
@@ -30,7 +31,7 @@ function buildSheet({ headers, rows, currencyCols = [], percentCols = [] }) {
       const val = row[colIdx];
       let len = String(val ?? '').length;
       if (currencyCols.includes(colIdx) && typeof val === 'number') {
-        len = `$${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`.length;
+        len = `${currencySymbol}${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`.length;
       } else if (percentCols.includes(colIdx) && typeof val === 'number') {
         len = `${Math.round(val * 100)}%`.length;
       }
@@ -42,11 +43,11 @@ function buildSheet({ headers, rows, currencyCols = [], percentCols = [] }) {
   return ws;
 }
 
-export function exportInventoryExcel(products, lang = 'es') {
+export function exportInventoryExcel(products, lang = 'es', currencySymbol = '$') {
   const isES = lang === 'es';
   const headers = isES
-    ? ['SKU', 'Nombre', 'Categoría', 'Costo ($)', 'Precio Venta ($)', 'Margen (%)', 'Stock Actual', 'Stock Mínimo', 'Estado']
-    : ['SKU', 'Name', 'Category', 'Cost ($)', 'Sale Price ($)', 'Margin (%)', 'Current Stock', 'Min. Stock', 'Status'];
+    ? ['SKU', 'Nombre', 'Categoría', `Costo (${currencySymbol})`, `Precio Venta (${currencySymbol})`, 'Margen (%)', 'Stock Actual', 'Stock Mínimo', 'Estado']
+    : ['SKU', 'Name', 'Category', `Cost (${currencySymbol})`, `Sale Price (${currencySymbol})`, 'Margin (%)', 'Current Stock', 'Min. Stock', 'Status'];
 
   const rows = products.map(p => {
     const marginRatio = calcMargin(p.cost, p.price) / 100;
@@ -74,6 +75,7 @@ export function exportInventoryExcel(products, lang = 'es') {
     rows,
     currencyCols: [3, 4],
     percentCols: [5],
+    currencySymbol,
   });
 
   const wb = XLSX.utils.book_new();
@@ -83,23 +85,31 @@ export function exportInventoryExcel(products, lang = 'es') {
   XLSX.writeFile(wb, `${prefix}_${date}.xlsx`);
 }
 
-export function exportSalesExcel(movements, lang = 'es') {
+export function exportSalesExcel(movements, lang = 'es', currencySymbol = '$') {
   const isES = lang === 'es';
   const headers = isES
-    ? ['Fecha', 'Hora', 'Tipo', 'Producto', 'Cantidad', 'Precio Unitario ($)', 'Total ($)', 'Ganancia ($)', 'Nota']
-    : ['Date', 'Time', 'Type', 'Product', 'Quantity', 'Unit Price ($)', 'Total ($)', 'Profit ($)', 'Note'];
+    ? ['Fecha', 'Hora', 'Tipo', 'Producto / Concepto', 'Cantidad', `Precio Unitario (${currencySymbol})`, `Total (${currencySymbol})`, `Ganancia (${currencySymbol})`, 'Nota']
+    : ['Date', 'Time', 'Type', 'Product / Concept', 'Quantity', `Unit Price (${currencySymbol})`, `Total (${currencySymbol})`, `Profit (${currencySymbol})`, 'Note'];
 
   const rows = movements.map(m => {
     const d = new Date(m.date);
     const dateStr = d.toLocaleDateString(isES ? 'es-ES' : 'en-US');
     const timeStr = d.toLocaleTimeString(isES ? 'es-ES' : 'en-US', { hour: '2-digit', minute: '2-digit' });
-    const typeStr = m.type === 'sale' ? (isES ? 'Venta' : 'Sale') : (isES ? 'Compra' : 'Purchase');
+    const typeStr = m.type === 'sale'
+      ? (isES ? 'Venta' : 'Sale')
+      : m.type === 'expense'
+        ? (isES ? 'Gasto' : 'Expense')
+        : (isES ? 'Compra' : 'Purchase');
+
+    const productDisplay = m.items && m.items.length > 1
+      ? m.items.map(it => `${translateProductName(it.productName, lang)} (x${it.quantity})`).join(', ')
+      : translateProductName(m.productName, lang);
 
     return [
       dateStr,
       timeStr,
       typeStr,
-      translateProductName(m.productName, lang),
+      productDisplay,
       Number(m.quantity),
       Number(m.unitPrice),
       Number(m.total),
@@ -112,6 +122,7 @@ export function exportSalesExcel(movements, lang = 'es') {
     headers,
     rows,
     currencyCols: [5, 6, 7],
+    currencySymbol,
   });
 
   const wb = XLSX.utils.book_new();

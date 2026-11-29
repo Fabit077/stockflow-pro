@@ -6,6 +6,7 @@ import Dashboard from './components/Dashboard';
 import Inventory from './components/Inventory';
 import Sales from './components/Sales';
 import Reports from './components/Reports';
+import Settings from './components/Settings';
 
 function AppContent() {
   const { activeTab } = useApp();
@@ -15,6 +16,7 @@ function AppContent() {
     inventory: <Inventory />,
     sales: <Sales />,
     reports: <Reports />,
+    settings: <Settings />,
   };
 
   return (

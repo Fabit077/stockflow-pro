@@ -4,7 +4,7 @@ import { useApp } from '../context/AppContext';
 import { translations } from '../data/translations';
 
 export default function Topbar() {
-  const { lang, setLang, darkMode, setDarkMode, setSidebarOpen, handleRestore, activeTab } = useApp();
+  const { lang, setLang, darkMode, setDarkMode, setSidebarOpen, handleRestore, activeTab, settings } = useApp();
   const t = translations[lang];
 
   const tabTitles = {
@@ -12,12 +12,13 @@ export default function Topbar() {
     inventory: t.inventoryTitle,
     sales: t.salesTitle,
     reports: t.reportsTitle,
+    settings: t.settingsTitle,
   };
 
   return (
-    <header className="sticky top-0 z-10 bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 px-4 py-3 flex items-center justify-between gap-4">
+    <header className="sticky top-0 z-10 bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 px-4 py-3 flex items-center justify-between gap-3">
       {/* Left */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 min-w-0">
         <button
           onClick={() => setSidebarOpen(true)}
           aria-label="Open navigation"
@@ -25,13 +26,18 @@ export default function Topbar() {
         >
           <Menu className="w-5 h-5" />
         </button>
-        <h1 className="text-base font-semibold text-slate-900 dark:text-white">
-          {tabTitles[activeTab] || t.appName}
+        <h1 className="text-base font-semibold text-slate-900 dark:text-white truncate">
+          {tabTitles[activeTab] || settings?.businessName || t.appName}
         </h1>
+        {settings?.secondaryCurrency?.enabled && (
+          <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+            1 {settings.primaryCurrency?.code || 'USD'} = {settings.secondaryCurrency.rate} {settings.secondaryCurrency.symbol}
+          </span>
+        )}
       </div>
 
       {/* Right */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 flex-shrink-0">
         {/* Restore demo button */}
         <button
           onClick={() => {
